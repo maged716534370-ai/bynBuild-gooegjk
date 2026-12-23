@@ -1,0 +1,33 @@
+; Yemen Battle 3D - Phase 1 (c) Essam Majed Rashad
+config_version=5
+
+[application]
+config/name="Yemen Battle 3D"
+config/name_localized={"ar": "معركة اليمن"}
+run/main_scene="res://scenes/Main.tscn"
+config/features=PackedStringArray("4.4", "Mobile")
+config/icon="res://icon.svg"
+
+[autoload]
+Settings="*res://scripts/systems/settings.gd"
+SaveSystem="*res://scripts/systems/save_system.gd"
+AudioBank="*res://scripts/systems/audio_bank.gd"
+WeaponDB="*res://scripts/systems/weapon_db.gd"
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=0
+
+[input_devices]
+pointing/emulate_touch_from_mouse=true
+
+[internationalization]
+locale/fallback="ar"
+
+[rendering]
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+textures/vram_compression/import_etc2_astc=true

@@ -1,0 +1,111 @@
+name: Build Android APK
+
+on:
+  push:
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.4.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install export templates and editor settings into HOME
+        run: |
+          echo "HOME=$HOME"
+          if [ "$HOME" != "/root" ]; then
+            mkdir -p ~/.local/share/godot/export_templates ~/.config/godot
+            cp -r /root/.local/share/godot/export_templates/4.4.1.stable ~/.local/share/godot/export_templates/
+            cp -rn /root/.config/godot/. ~/.config/godot/ 2>/dev/null || true
+          fi
+          ls ~/.local/share/godot/export_templates/4.4.1.stable | head -20
+          test -f ~/.local/share/godot/export_templates/4.4.1.stable/android_debug.apk
+
+      - name: Show toolchain
+        run: |
+          godot --version
+          ls /root/.local/share/godot/export_templates/ || true
+          java -version 2>&1 | head -1
+          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+
+      - name: Ensure Godot Android editor settings
+        run: |
+          mkdir -p ~/.config/godot
+          F=~/.config/godot/editor_settings-4.4.tres
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/lib/android-sdk}}"
+          JDK="${JAVA_HOME:-$(dirname $(dirname $(readlink -f $(which javac))))}"
+          echo "SDK=$SDK JDK=$JDK"
+          if ! grep -qs "android_sdk_path" ~/.config/godot/editor_settings-4*.tres; then
+            printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$SDK" "$JDK" > "$F"
+          fi
+          cat ~/.config/godot/editor_settings-4*.tres | head -20
+
+      - name: Create debug keystore
+        run: |
+          keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android \
+            -keystore debug.keystore -storepass android \
+            -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+
+      - name: Import project (fails on script errors)
+        run: |
+          mkdir -p logs
+          timeout 300 godot --headless --path . --import 2>&1 | tee logs/import.log || true
+          if grep -E "SCRIPT ERROR|Parse Error|Compile Error|Failed to load script" logs/import.log; then
+            echo "::error::Script errors found during import"; exit 1
+          fi
+
+      - name: Smoke tests (fails on any failure)
+        run: |
+          timeout 300 godot --headless --path . res://tests/smoke_test.tscn 2>&1 | tee logs/smoke.log
+          test ${PIPESTATUS[0]} -eq 0
+          grep -q "FAILURES: 0" logs/smoke.log
+          if grep -E "SCRIPT ERROR|Parse Error" logs/smoke.log; then exit 1; fi
+
+      - name: Run main scene headless
+        run: |
+          timeout 120 godot --headless --path . --quit-after 180 2>&1 | tee logs/run.log || true
+          if grep -E "SCRIPT ERROR|Parse Error" logs/run.log; then
+            echo "::error::Errors while running the main scene"; exit 1
+          fi
+
+      - name: Export APK
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ github.workspace }}/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          mkdir -p build
+          timeout 900 godot --headless --path . --export-debug "Android" build/YemenBattle3D.apk 2>&1 | tee logs/export.log
+          test -s build/YemenBattle3D.apk
+
+      - name: Verify APK is real
+        run: |
+          ls -la build
+          SIZE=$(stat -c %s build/YemenBattle3D.apk)
+          echo "size=$SIZE"
+          test "$SIZE" -gt 5000000
+          unzip -tq build/YemenBattle3D.apk
+          unzip -l build/YemenBattle3D.apk > logs/apk_contents.txt
+          grep -q "AndroidManifest.xml" logs/apk_contents.txt
+          grep -q "libgodot_android.so" logs/apk_contents.txt
+          AAPT=$(find "${ANDROID_HOME:-/usr/lib/android-sdk}" -name aapt -type f 2>/dev/null | head -1)
+          if [ -n "$AAPT" ]; then "$AAPT" dump badging build/YemenBattle3D.apk | head -5; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YemenBattle3D-apk
+          path: build/YemenBattle3D.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-logs
+          path: logs/
+          if-no-files-found: warn
